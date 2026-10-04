@@ -195,6 +195,9 @@ func ValidateWitnesses(newAsset *asset.Asset,
 	if err != nil {
 		return err
 	}
+	if err := vm.validateStateAssets(); err != nil {
+		return err
+	}
 
 	// If we have an asset split, then we need to validate the state
 	// transition by verifying the split commitment proof before verify the
@@ -399,7 +402,7 @@ func (vm *Engine) validateWitnessV0(virtualTx *wire.MsgTx, inputIdx uint32,
 			return err
 		}
 
-		prevOutFetcher, err = tapscript.InputPrevOutFetcher(*prevAsset)
+		prevOutFetcher, err = ownershipPrevOutFetcher(prevAsset)
 	}
 	if err != nil {
 		if errors.Is(err, tapscript.ErrInvalidScriptVersion) {
@@ -407,6 +410,19 @@ func (vm *Engine) validateWitnessV0(virtualTx *wire.MsgTx, inputIdx uint32,
 		}
 		return err
 	}
+
+	if err := vm.validateTaprootWitness(
+		virtualTx, inputIdx, witness.TxWitness, prevOutFetcher,
+	); err != nil {
+		return err
+	}
+	return vm.validateStateAuthorization(virtualTx, inputIdx, witness, prevAsset)
+}
+
+// validateTaprootWitness is shared by ownership and state authorization.
+// The logical asset index is bound in the outpoint; the physical input is 0.
+func (vm *Engine) validateTaprootWitness(virtualTx *wire.MsgTx, inputIdx uint32,
+	txWitness wire.TxWitness, prevOutFetcher *txscript.CannedPrevOutputFetcher) error {
 
 	// Obtain the prev out created above, we can pass in a null outpoint
 	// here as it's a canned fetcher, so it'll return the same prev out
@@ -417,7 +433,7 @@ func (vm *Engine) validateWitnessV0(virtualTx *wire.MsgTx, inputIdx uint32,
 	// Taproot Asset input and proceed to validate its witness.
 	virtualTxCopy := asset.VirtualTxWithInput(
 		virtualTx, vm.newAsset.LockTime, vm.newAsset.RelativeLockTime,
-		inputIdx, witness.TxWitness,
+		inputIdx, txWitness,
 	)
 
 	sigHashes := txscript.NewTxSigHashes(virtualTxCopy, prevOutFetcher)
@@ -545,6 +561,9 @@ func (vm *Engine) validateStateTransition() error {
 // Execute attempts to execute an asset's state transition to determine whether
 // it was valid or not represented by the error returned.
 func (vm *Engine) Execute() error {
+	if err := vm.validateStateAssets(); err != nil {
+		return err
+	}
 	// A genesis asset should have a single witness and a PrevID of all
 	// zeros and empty witness and split commitment proof.
 	if vm.newAsset.HasGenesisWitness() {

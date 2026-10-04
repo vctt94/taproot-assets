@@ -152,6 +152,7 @@ func virtualTxOut(txAsset *asset.Asset) (*wire.TxOut, error) {
 	copyWithoutWitness := txAsset.Copy()
 	for i := range copyWithoutWitness.PrevWitnesses {
 		copyWithoutWitness.PrevWitnesses[i].TxWitness = nil
+		copyWithoutWitness.PrevWitnesses[i].StateTxWitness = nil
 	}
 	key := *(*[32]byte)(h.Sum(nil))
 	leaf, err := copyWithoutWitness.Leaf()
@@ -258,18 +259,12 @@ func InputPrevOutFetcher(prevAsset asset.Asset) (*txscript.CannedPrevOutputFetch
 func InputKeySpendSigHash(virtualTx *wire.MsgTx, input, newAsset *asset.Asset,
 	idx uint32, sigHashType txscript.SigHashType) ([]byte, error) {
 
-	virtualTxCopy := asset.VirtualTxWithInput(
-		virtualTx, newAsset.LockTime, newAsset.RelativeLockTime, idx,
-		nil,
-	)
 	prevOutFetcher, err := InputPrevOutFetcher(*input)
 	if err != nil {
 		return nil, err
 	}
-	sigHashes := txscript.NewTxSigHashes(virtualTxCopy, prevOutFetcher)
-	return txscript.CalcTaprootSignatureHash(
-		sigHashes, sigHashType, virtualTxCopy, zeroIndex,
-		prevOutFetcher,
+	return keySpendSigHash(
+		virtualTx, newAsset, idx, sigHashType, prevOutFetcher,
 	)
 }
 
@@ -280,17 +275,11 @@ func InputScriptSpendSigHash(virtualTx *wire.MsgTx, input,
 	newAsset *asset.Asset, idx uint32, sigHashType txscript.SigHashType,
 	tapLeaf *txscript.TapLeaf) ([]byte, error) {
 
-	virtualTxCopy := asset.VirtualTxWithInput(
-		virtualTx, newAsset.LockTime, newAsset.RelativeLockTime, idx,
-		nil,
-	)
 	prevOutFetcher, err := InputPrevOutFetcher(*input)
 	if err != nil {
 		return nil, err
 	}
-	sigHashes := txscript.NewTxSigHashes(virtualTxCopy, prevOutFetcher)
-	return txscript.CalcTapscriptSignaturehash(
-		sigHashes, sigHashType, virtualTxCopy, zeroIndex,
-		prevOutFetcher, *tapLeaf,
+	return scriptSpendSigHash(
+		virtualTx, newAsset, idx, sigHashType, prevOutFetcher, tapLeaf,
 	)
 }

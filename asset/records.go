@@ -30,6 +30,9 @@ const (
 	LeafScriptVersion       LeafTlvType = 14
 	LeafScriptKey           LeafTlvType = 16
 	LeafGroupKey            LeafTlvType = 17
+	// Experimental mutable-state POC records, not final protocol assignments.
+	LeafStateCommitment LeafTlvType = 18
+	LeafStateScriptKey  LeafTlvType = 20
 )
 
 // KnownAssetLeafTypes is a set of all known asset leaf TLV types. This set is
@@ -38,6 +41,7 @@ var KnownAssetLeafTypes = fn.NewSet(
 	LeafVersion, LeafGenesis, LeafType, LeafAmount, LeafLockTime,
 	LeafRelativeLockTime, LeafPrevWitness, LeafSplitCommitmentRoot,
 	LeafScriptVersion, LeafScriptKey, LeafGroupKey,
+	LeafStateCommitment, LeafStateScriptKey,
 )
 
 // ErrUnknownType is returned when an unknown type is encountered while
@@ -169,6 +173,7 @@ const (
 	WitnessPrevID          WitnessTlvType = 1
 	WitnessTxWitness       WitnessTlvType = 3
 	WitnessSplitCommitment WitnessTlvType = 5
+	WitnessStateTxWitness  WitnessTlvType = 6
 )
 
 func NewLeafVersionRecord(version *Version) tlv.Record {

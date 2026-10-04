@@ -861,6 +861,10 @@ type Witness struct {
 	// except upon the creation of an asset, where both should be nil.
 	TxWitness wire.TxWitness
 
+	// StateTxWitness authorizes an experimental application-state transition
+	// against the previous asset's StateScriptKey. It is segregated in V1.
+	StateTxWitness wire.TxWitness
+
 	// SplitCommitmentProof is used to permit the spending of an asset UTXO
 	// created as a result of an asset split. When an asset is split, the
 	// non-change UTXO commits to the location of all other splits within an
@@ -905,6 +909,11 @@ func (w *Witness) encodeRecords(encodeType EncodeType) []tlv.Record {
 			&w.SplitCommitment,
 		))
 	}
+	if len(w.StateTxWitness) > 0 && encodeType == EncodeNormal {
+		records = append(records, NewWitnessStateTxWitnessRecord(
+			&w.StateTxWitness,
+		))
+	}
 	return records
 }
 
@@ -921,6 +930,7 @@ func (w *Witness) DecodeRecords() []tlv.Record {
 		NewWitnessPrevIDRecord(&w.PrevID),
 		NewWitnessTxWitnessRecord(&w.TxWitness),
 		NewWitnessSplitCommitmentRecord(&w.SplitCommitment),
+		NewWitnessStateTxWitnessRecord(&w.StateTxWitness),
 	}
 }
 
@@ -958,8 +968,7 @@ func (w *Witness) Decode(r io.Reader) error {
 }
 
 // DeepEqual returns true if this witness is equal with the given witness. If
-// the skipTxWitness boolean is set, the TxWitness field of the Witness is not
-// compared.
+// skipTxWitness is set, neither TxWitness nor StateTxWitness is compared.
 func (w *Witness) DeepEqual(skipTxWitness bool, o *Witness) bool {
 	if w == nil || o == nil {
 		return w == o
@@ -979,7 +988,8 @@ func (w *Witness) DeepEqual(skipTxWitness bool, o *Witness) bool {
 		return true
 	}
 
-	return reflect.DeepEqual(w.TxWitness, o.TxWitness)
+	return reflect.DeepEqual(w.TxWitness, o.TxWitness) &&
+		reflect.DeepEqual(w.StateTxWitness, o.StateTxWitness)
 }
 
 // ScriptVersion denotes the asset script versioning scheme.
@@ -1649,6 +1659,14 @@ type Asset struct {
 	// different ways an asset can be spent.
 	ScriptKey ScriptKey
 
+	// StateCommitment is an opaque application-state hash in the mutable
+	// state POC. It never contributes to Genesis.ID().
+	StateCommitment *[32]byte
+
+	// StateScriptKey is the experimental Taproot mutation authority.
+	// Both state fields must be present together, starting at genesis.
+	StateScriptKey *ScriptKey
+
 	// GroupKey is the tweaked public key that is used to associate assets
 	// together across distinct asset IDs, allowing further issuance of the
 	// asset to be made possible.
@@ -1816,7 +1834,7 @@ func (a *Asset) HasGenesisWitness() bool {
 
 	witness := a.PrevWitnesses[0]
 	if witness.PrevID == nil || len(witness.TxWitness) > 0 ||
-		witness.SplitCommitment != nil {
+		witness.SplitCommitment != nil || len(witness.StateTxWitness) > 0 {
 
 		return false
 	}
@@ -1843,7 +1861,7 @@ func (a *Asset) HasGenesisWitnessForGroup() bool {
 	// nil split commitment.
 	witness := a.PrevWitnesses[0]
 	if witness.PrevID == nil || len(witness.TxWitness) == 0 ||
-		witness.SplitCommitment != nil {
+		witness.SplitCommitment != nil || len(witness.StateTxWitness) > 0 {
 
 		return false
 	}
@@ -1966,12 +1984,21 @@ func (a *Asset) UpdateTxWitness(prevWitnessIndex int,
 // Copy returns a deep copy of an Asset.
 func (a *Asset) Copy() *Asset {
 	assetCopy := *a
+	if a.StateCommitment != nil {
+		commitment := *a.StateCommitment
+		assetCopy.StateCommitment = &commitment
+	}
+	if a.StateScriptKey != nil {
+		key := a.StateScriptKey.Copy()
+		assetCopy.StateScriptKey = &key
+	}
 
 	assetCopy.PrevWitnesses = make([]Witness, len(a.PrevWitnesses))
 	for idx := range a.PrevWitnesses {
 		witness := a.PrevWitnesses[idx]
 
 		var witnessCopy Witness
+		witnessCopy.StateTxWitness = copyStateWitness(witness.StateTxWitness)
 		if witness.PrevID != nil {
 			witnessCopy.PrevID = &PrevID{
 				OutPoint:  witness.PrevID.OutPoint,
@@ -2062,16 +2089,18 @@ func (a *Asset) DeepEqual(o *Asset) bool {
 }
 
 // DeepEqualAllowSegWitIgnoreTxWitness returns true if this asset is equal with
-// the given asset, ignoring the TxWitness field of the Witness if the asset
-// version is v1.
+// the given asset, ignoring TxWitness and StateTxWitness if the version is V1.
 func (a *Asset) DeepEqualAllowSegWitIgnoreTxWitness(o *Asset) bool {
 	return a.deepEqual(true, o)
 }
 
 // deepEqual returns true if this asset is equal with the given asset. The
 // allowSegWitIgnoreTxWitness flag is used to determine whether the TxWitness
-// field of the Witness should be ignored if the asset version is v1.
+// fields of the Witness should be ignored if the asset version is v1.
 func (a *Asset) deepEqual(allowSegWitIgnoreTxWitness bool, o *Asset) bool {
+	if !a.StateEqual(o) {
+		return false
+	}
 	if a.Version != o.Version {
 		return false
 	}
@@ -2170,6 +2199,16 @@ func (a *Asset) encodeRecords(encodeType EncodeType) []tlv.Record {
 	if a.GroupKey != nil {
 		records = append(records, NewLeafGroupKeyRecord(&a.GroupKey))
 	}
+	if a.StateCommitment != nil {
+		records = append(records, NewLeafStateCommitmentRecord(
+			&a.StateCommitment,
+		))
+	}
+	if a.StateScriptKey != nil {
+		records = append(records, NewLeafStateScriptKeyRecord(
+			&a.StateScriptKey,
+		))
+	}
 
 	// Add any unknown odd types that were encountered during decoding.
 	return CombineRecords(records, a.UnknownOddTypes)
@@ -2208,12 +2247,17 @@ func (a *Asset) DecodeRecords() []tlv.Record {
 		NewLeafScriptVersionRecord(&a.ScriptVersion),
 		NewLeafScriptKeyRecord(&a.ScriptKey.PubKey),
 		NewLeafGroupKeyRecord(&a.GroupKey),
+		NewLeafStateCommitmentRecord(&a.StateCommitment),
+		NewLeafStateScriptKeyRecord(&a.StateScriptKey),
 	}
 }
 
 // Encode encodes an asset into a TLV stream. This is used for encoding proof
 // files and state transitions.
 func (a *Asset) Encode(w io.Writer) error {
+	if err := a.ValidateState(); err != nil {
+		return err
+	}
 	stream, err := tlv.NewStream(a.EncodeRecords()...)
 	if err != nil {
 		return err
@@ -2225,6 +2269,9 @@ func (a *Asset) Encode(w io.Writer) error {
 // This is used for serializing on an asset as a leaf within a TAP MS-SMT tree.
 // This only applies when the asset version is v1.
 func (a *Asset) EncodeNoWitness(w io.Writer) error {
+	if err := a.ValidateState(); err != nil {
+		return err
+	}
 	stream, err := tlv.NewStream(a.encodeRecords(EncodeSegwit)...)
 	if err != nil {
 		return err
@@ -2280,6 +2327,9 @@ func (a *Asset) Specifier() Specifier {
 
 // Validate ensures that an asset is valid.
 func (a *Asset) Validate() error {
+	if err := a.ValidateState(); err != nil {
+		return err
+	}
 	// TODO(ffranr): Add validation check for remaining fields.
 	if a.ScriptKey.PubKey == nil {
 		return fmt.Errorf("asset script key is missing")
@@ -2469,6 +2519,9 @@ func CopyAltLeaves(a []AltLeaf[Asset]) []AltLeaf[Asset] {
 // - SplitCommitmentRoot and GroupKey must be nil.
 // - ScriptKey must be non-nil.
 func (a *Asset) ValidateAltLeaf() error {
+	if a.HasMutableState() {
+		return fmt.Errorf("alt leaf cannot carry mutable state")
+	}
 	if a.Version != V0 {
 		return fmt.Errorf("alt leaf version must be 0")
 	}

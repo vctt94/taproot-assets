@@ -66,6 +66,14 @@ const (
 	// ErrUnfinalizedAsset represents an error case where the asset has not
 	// been finalized. A virtual TX may only contain finalized assets.
 	ErrUnfinalizedAsset
+
+	// ErrInvalidStateTransition is an unsupported experimental state shape
+	// or a change to its immutable identity or state-presence lifecycle.
+	ErrInvalidStateTransition
+
+	// ErrInvalidStateWitness is a missing, disallowed or invalid state
+	// authorization against the previous StateScriptKey.
+	ErrInvalidStateWitness
 )
 
 // Wrap select errors related to virtual TX handling to provide more
@@ -112,6 +120,10 @@ func (k ErrorKind) String() string {
 		return "invalid zero-value root asset"
 	case ErrUnfinalizedAsset:
 		return "un-finalized asset"
+	case ErrInvalidStateTransition:
+		return "invalid mutable state transition"
+	case ErrInvalidStateWitness:
+		return "invalid state authorization witness"
 	default:
 		return "unknown"
 	}

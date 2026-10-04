@@ -10,7 +10,7 @@ import (
 // witness.
 func IsSplitCommitWitness(witness Witness) bool {
 	return witness.PrevID != nil && len(witness.TxWitness) == 0 &&
-		witness.SplitCommitment != nil
+		len(witness.StateTxWitness) == 0 && witness.SplitCommitment != nil
 }
 
 // IsBurnKey returns true if the given script key is a valid burn key for the
